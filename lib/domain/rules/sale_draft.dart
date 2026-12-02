@@ -34,6 +34,7 @@ class SaleDraftLine {
     required ProductCategory this.category,
     required Money price,
     required this.quantity,
+    this.description = '',
   })  : product = null,
         _manualPrice = price;
 
@@ -41,6 +42,7 @@ class SaleDraftLine {
     required this.id,
     required Product this.product,
     required this.quantity,
+    this.description = '',
   })  : category = null,
         _manualPrice = null;
 
@@ -49,6 +51,11 @@ class SaleDraftLine {
   final ProductCategory? category;
   final Money? _manualPrice;
   final Quantity quantity;
+
+  /// O que foi levado nesta linha, em texto livre (02/12/2026): "Câmara aro
+  /// 29". Opcional, digitado com o teclado do sistema depois de lançar a
+  /// linha. Substitui o "o que levou" único da venda.
+  final String description;
 
   bool get isManual => product == null;
 
@@ -64,13 +71,23 @@ class SaleDraftLine {
 
   Money get grossAmount => quantity.multiply(unitPrice);
 
-  SaleDraftLine withQuantity(Quantity value) => product != null
-      ? SaleDraftLine.fromCatalog(id: id, product: product!, quantity: value)
+  SaleDraftLine withQuantity(Quantity value) => _copia(quantity: value);
+
+  SaleDraftLine withDescription(String value) => _copia(description: value.trim());
+
+  SaleDraftLine _copia({Quantity? quantity, String? description}) => product != null
+      ? SaleDraftLine.fromCatalog(
+          id: id,
+          product: product!,
+          quantity: quantity ?? this.quantity,
+          description: description ?? this.description,
+        )
       : SaleDraftLine.manual(
           id: id,
           category: category!,
           price: _manualPrice!,
-          quantity: value,
+          quantity: quantity ?? this.quantity,
+          description: description ?? this.description,
         );
 }
 
@@ -115,7 +132,9 @@ class SaleDraft {
   Customer? customer;
 
   /// O que o cliente levou, em texto livre (21/11/2026). Opcional, e só vale
-  /// na notinha: quem paga depois quer saber o que foi levado.
+  /// na notinha. Desde 02/12/2026 a tela descreve cada linha
+  /// (`SaleDraftLine.description`) e não preenche mais este campo; ele fica
+  /// para a venda que já estava na fila offline com o texto único.
   String note = '';
 
   /// O texto que segue com a venda: só na notinha, sem espaços nas pontas.
@@ -196,6 +215,13 @@ class SaleDraft {
       return;
     }
     _lines[index] = _lines[index].withQuantity(quantity);
+  }
+
+  /// Descreve a linha (02/12/2026); texto vazio apaga a descrição.
+  void describe(int lineId, String description) {
+    final index = _lines.indexWhere((line) => line.id == lineId);
+    if (index < 0) return;
+    _lines[index] = _lines[index].withDescription(description);
   }
 
   void remove(int lineId) => _lines.removeWhere((line) => line.id == lineId);

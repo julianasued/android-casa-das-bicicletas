@@ -54,6 +54,7 @@ class SaleItem {
     required this.unitPrice,
     required this.discount,
     required this.lineTotal,
+    this.description = '',
   });
 
   final int id;
@@ -68,6 +69,10 @@ class SaleItem {
   final Money discount;
 
   final Money lineTotal;
+
+  /// O que foi levado nesta linha, como o vendedor descreveu (02/12/2026).
+  /// Vazio quando ninguém descreveu.
+  final String description;
 }
 
 /// Venda apurada (API §3.4.1).

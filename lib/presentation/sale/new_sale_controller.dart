@@ -299,6 +299,13 @@ class NewSaleController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Descreve a linha — o que foi levado nela (02/12/2026). Vazio apaga.
+  void describe(int lineId, String description) {
+    draft.describe(lineId, description);
+    if (_ultimaLinha?.id == lineId) _ultimaLinha = _lineFor(lineId);
+    notifyListeners();
+  }
+
   void setPaymentMethod(PaymentMethod method) {
     draft.paymentMethod = method;
     // Trocar de notinha para outra forma não apaga o cliente: ele continua

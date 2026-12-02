@@ -88,6 +88,8 @@ class SaleRepositoryImpl implements SaleRepository {
                 'category': line.categoryCode,
                 'quantity': line.quantity.toApiString(),
                 'unit_price': line.unitPrice.toApiString(),
+                // Só se descrita (02/12/2026): servidor antigo ignora o campo.
+                if (line.description.isNotEmpty) 'description': line.description,
               }
             else
               {
@@ -97,6 +99,7 @@ class SaleRepositoryImpl implements SaleRepository {
                 // do catálogo, e é assim que o teto de desconto (13.3) não
                 // vira decoração.
                 'unit_price': line.product!.price.toApiString(),
+                if (line.description.isNotEmpty) 'description': line.description,
               },
         ],
       };

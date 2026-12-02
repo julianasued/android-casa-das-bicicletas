@@ -236,6 +236,7 @@ SaleItem saleItemFromJson(Map<String, Object?> json) => SaleItem(
       unitPrice: readMoney(json, 'unit_price'),
       discount: readMoneyOrZero(json, 'discount'),
       lineTotal: readMoney(json, 'line_total'),
+      description: readStringOrNull(json, 'description') ?? '',
     );
 
 Sale saleFromJson(Map<String, Object?> json) => Sale(

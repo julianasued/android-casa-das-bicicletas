@@ -1,4 +1,5 @@
 import '../../core/money.dart';
+import 'payment_method.dart';
 import 'sale.dart';
 
 /// Tipo do documento impresso (`PrintedDocument.DocType` no backend).
@@ -107,6 +108,14 @@ class PrintedDocument {
   final List<DocumentPayment> payments;
 
   bool get hasDiscount => discountAmount.isPositive;
+
+  /// Venda fiada: o comprovante dela lista os itens (02/12/2026).
+  bool get isNotinha => paymentMethodLabel == PaymentMethod.notinha.label;
+
+  /// Alguma linha foi descrita pelo vendedor (02/12/2026). Quando sim, a
+  /// descrição sai em cada linha, e o "o que levou" da venda — que o servidor
+  /// monta juntando essas mesmas descrições — não se repete no papel.
+  bool get hasItemDescriptions => items.any((item) => item.description.isNotEmpty);
 }
 
 /// O que a criação da venda devolve: a venda e o documento a imprimir (RF08).
