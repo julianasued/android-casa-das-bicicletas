@@ -154,6 +154,8 @@ class _NewSalePageState extends State<NewSalePage> {
                               builder: (context, _) => _BarraDeDesfazer(
                                 linha: _controller.ultimaLinha,
                                 onDesfazer: _controller.desfazerUltimo,
+                                onDescrever: (linha) =>
+                                    descreverLinha(context, _controller, linha),
                               ),
                             ),
                           ),
@@ -437,9 +439,27 @@ class _NewSalePageState extends State<NewSalePage> {
       builder: (_) => _DiscountDialog(
         inicial: _controller.draft.discount,
         subtotal: _controller.totals.gross,
+        base: _controller.totals.base,
+        semDesconto: _categoriasSemDesconto(),
       ),
     );
     if (result != null) _controller.setDiscount(result);
+  }
+
+  /// Nomes das categorias da venda que não aceitam desconto — "Óleos".
+  String _categoriasSemDesconto() {
+    final draft = _controller.draft;
+    final nomes = <String>{
+      for (final line in draft.lines)
+        if (!draft.acceptsDiscount(line))
+          line.category?.name ??
+              _controller.categories
+                  .where((c) => c.code == line.categoryCode)
+                  .map((c) => c.name)
+                  .firstOrNull ??
+              line.categoryCode,
+    };
+    return nomes.join(', ');
   }
 
   Future<void> _finish() async {
@@ -849,6 +869,7 @@ class _CartPanel extends StatelessWidget {
                         _CartLine(
                           line: draft.lines[i],
                           lineTotal: totals.lineTotals[i],
+                          onDescribe: () => descreverLinha(context, controller, draft.lines[i]),
                           onIncrement: () => controller.increment(draft.lines[i].id),
                           onDecrement: () => controller.decrement(draft.lines[i].id),
                           onRemove: () => controller.remove(draft.lines[i].id),
@@ -867,8 +888,6 @@ class _CartPanel extends StatelessWidget {
                   customerName: draft.customer?.name,
                   itemCount: draft.lineCount,
                   total: totals.total,
-                  note: draft.note.trim(),
-                  onEditNote: () => editarOQueLevou(context, controller),
                 ),
               ],
               const SizedBox(height: 8),
@@ -1033,6 +1052,7 @@ class _CartLine extends StatelessWidget {
   const _CartLine({
     required this.line,
     required this.lineTotal,
+    required this.onDescribe,
     required this.onIncrement,
     required this.onDecrement,
     required this.onRemove,
@@ -1040,6 +1060,7 @@ class _CartLine extends StatelessWidget {
 
   final SaleDraftLine line;
   final Money lineTotal;
+  final VoidCallback onDescribe;
   final VoidCallback onIncrement;
   final VoidCallback onDecrement;
   final VoidCallback onRemove;
@@ -1049,16 +1070,20 @@ class _CartLine extends StatelessWidget {
     return Row(
       children: [
         Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(line.label, overflow: TextOverflow.ellipsis),
-              Text(
-                '${line.quantity.toDisplayString()} x '
-                '${line.unitPrice.toDisplayString()}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
+          child: InkWell(
+            onTap: onDescribe,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(line.label, overflow: TextOverflow.ellipsis),
+                _DescricaoDaLinha(line: line, tamanho: 13),
+                Text(
+                  '${line.quantity.toDisplayString()} x '
+                  '${line.unitPrice.toDisplayString()}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
           ),
         ),
         IconButton(
@@ -1095,25 +1120,20 @@ class _CartLine extends StatelessWidget {
 /// documento que vai com o cliente e volta na hora de pagar: conferir isso
 /// antes de imprimir é mais barato que descobrir divergência depois.
 ///
-/// "O que levou" (21/11/2026) é a observação da referência visual: texto
-/// livre e opcional, que vai com a venda (`note`), sai no comprovante e
-/// aparece nas notinhas do cliente — quem paga depois quer saber o que foi
-/// levado. O prazo continua fora: o `due_date` do Receivable nasce nulo, e
-/// campo que não vai a lugar nenhum seria promessa falsa ao operador.
+/// O que o cliente levou não fica mais aqui (02/12/2026): cada linha tem a
+/// própria descrição, tocando nela. O prazo continua fora: o `due_date` do
+/// Receivable nasce nulo, e campo que não vai a lugar nenhum seria promessa
+/// falsa ao operador.
 class _NotinhaDetails extends StatelessWidget {
   const _NotinhaDetails({
     required this.customerName,
     required this.itemCount,
     required this.total,
-    required this.note,
-    required this.onEditNote,
   });
 
   final String? customerName;
   final int itemCount;
   final Money total;
-  final String note;
-  final VoidCallback onEditNote;
 
   @override
   Widget build(BuildContext context) {
@@ -1153,77 +1173,49 @@ class _NotinhaDetails extends StatelessWidget {
             value: itemCount == 1 ? '1 item' : '$itemCount itens',
           ),
           _NotinhaRow(label: 'Valor', value: total.toDisplayString()),
-          const SizedBox(height: 4),
-          // O toque abre a caixa de texto com o teclado do sistema: digitar
-          // ali, e não no painel, deixa o teclado da venda e o leitor como
-          // estão.
-          InkWell(
-            key: const Key('o-que-levou'),
-            onTap: onEditNote,
-            borderRadius: BorderRadius.circular(8),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: 92,
-                    child: Text(
-                      'O que levou',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: semCliente ? theme.colorScheme.onErrorContainer : null,
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: Text(
-                      note.isEmpty ? 'Toque para descrever (opcional)' : note,
-                      key: const Key('o-que-levou-texto'),
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: note.isEmpty ? FontWeight.normal : FontWeight.w600,
-                        fontStyle: note.isEmpty ? FontStyle.italic : null,
-                        color: note.isEmpty
-                            ? theme.colorScheme.primary
-                            : (semCliente ? theme.colorScheme.onErrorContainer : null),
-                      ),
-                    ),
-                  ),
-                  Icon(Icons.edit_outlined, size: 18, color: theme.colorScheme.primary),
-                ],
-              ),
-            ),
-          ),
         ],
       ),
     );
   }
 }
 
-/// Limite do que o vendedor descreve — o mesmo do servidor (`Sale.note`).
-const int limiteDoQueLevou = 200;
+/// Limite da descrição da linha — o mesmo do servidor (`SaleItem.description`).
+const int limiteDaDescricao = 200;
 
-/// Caixa de texto "O que o cliente levou", com o teclado do sistema.
-///
-/// Opcional: "Pronto" com o campo vazio limpa a descrição. Voltar não muda
-/// nada do que estava.
-Future<void> editarOQueLevou(BuildContext context, NewSaleController controller) async {
+/// Caixa de texto "O que foi levado nesta linha", com o teclado do sistema
+/// (02/12/2026). Opcional: "Pronto" com o campo vazio apaga a descrição.
+/// Voltar não muda nada do que estava.
+Future<void> descreverLinha(
+  BuildContext context,
+  NewSaleController controller,
+  SaleDraftLine linha,
+) async {
+  final atual = controller.draft.lines
+      .where((l) => l.id == linha.id)
+      .map((l) => l.description)
+      .firstOrNull;
+  if (atual == null) return;
   final texto = await showDialog<String>(
     context: context,
-    builder: (_) => _OQueLevouDialog(inicial: controller.draft.note),
+    builder: (_) => _DescricaoDialog(
+      titulo: '${linha.label.toUpperCase()} ${linha.grossAmount.toDisplayString()}',
+      inicial: atual,
+    ),
   );
-  if (texto != null) controller.setNote(texto.trim());
+  if (texto != null) controller.describe(linha.id, texto);
 }
 
-class _OQueLevouDialog extends StatefulWidget {
-  const _OQueLevouDialog({required this.inicial});
+class _DescricaoDialog extends StatefulWidget {
+  const _DescricaoDialog({required this.titulo, required this.inicial});
 
+  final String titulo;
   final String inicial;
 
   @override
-  State<_OQueLevouDialog> createState() => _OQueLevouDialogState();
+  State<_DescricaoDialog> createState() => _DescricaoDialogState();
 }
 
-class _OQueLevouDialogState extends State<_OQueLevouDialog> {
+class _DescricaoDialogState extends State<_DescricaoDialog> {
   late final TextEditingController _texto = TextEditingController(text: widget.inicial);
 
   @override
@@ -1235,18 +1227,20 @@ class _OQueLevouDialogState extends State<_OQueLevouDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('O que o cliente levou?'),
+      title: Text(widget.titulo),
       content: TextField(
-        key: const Key('campo-o-que-levou'),
+        key: const Key('campo-descricao'),
         controller: _texto,
         autofocus: true,
-        maxLength: limiteDoQueLevou,
-        minLines: 2,
-        maxLines: 4,
-        keyboardType: TextInputType.multiline,
+        maxLength: limiteDaDescricao,
+        minLines: 1,
+        maxLines: 3,
         textCapitalization: TextCapitalization.sentences,
+        textInputAction: TextInputAction.done,
+        onSubmitted: (texto) => Navigator.of(context).pop(texto),
         decoration: const InputDecoration(
-          hintText: 'Ex.: 2 câmaras aro 26 e 1 remendo — João',
+          labelText: 'O que foi levado (opcional)',
+          hintText: 'Ex.: Câmara aro 29',
           border: OutlineInputBorder(),
         ),
       ),
@@ -1256,11 +1250,36 @@ class _OQueLevouDialogState extends State<_OQueLevouDialog> {
           child: const Text('Voltar'),
         ),
         FilledButton(
-          key: const Key('pronto-o-que-levou'),
+          key: const Key('pronto-descricao'),
           onPressed: () => Navigator.of(context).pop(_texto.text),
           child: const Text('Pronto'),
         ),
       ],
+    );
+  }
+}
+
+/// A descrição embaixo do nome da linha, ou o convite para descrever.
+class _DescricaoDaLinha extends StatelessWidget {
+  const _DescricaoDaLinha({required this.line, this.tamanho = 14});
+
+  final SaleDraftLine line;
+  final double tamanho;
+
+  @override
+  Widget build(BuildContext context) {
+    final vazia = line.description.isEmpty;
+    return Text(
+      vazia ? 'Toque para descrever' : line.description,
+      key: Key('descricao-linha-${line.id}'),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: tamanho,
+        fontWeight: vazia ? FontWeight.w500 : FontWeight.w700,
+        fontStyle: vazia ? FontStyle.italic : null,
+        color: vazia ? Theme.of(context).colorScheme.primary : _Venda.painelEscuro,
+      ),
     );
   }
 }
@@ -1432,10 +1451,22 @@ enum _ModoDoDesconto { percentual, valor }
 
 /// Desconto negociado, com o teto do §13.3 aplicado na própria tela.
 class _DiscountDialog extends StatefulWidget {
-  const _DiscountDialog({required this.inicial, required this.subtotal});
+  const _DiscountDialog({
+    required this.inicial,
+    required this.subtotal,
+    Money? base,
+    this.semDesconto = '',
+  }) : base = base ?? subtotal;
 
   final SaleDiscount inicial;
   final Money subtotal;
+
+  /// Base do desconto: só os itens que o aceitam (02/12/2026). O percentual
+  /// vale sobre ela, e o desconto em reais não passa dela.
+  final Money base;
+
+  /// Categorias da venda que ficam fora do desconto — "Óleos".
+  final String semDesconto;
 
   @override
   State<_DiscountDialog> createState() => _DiscountDialogState();
@@ -1499,8 +1530,14 @@ class _DiscountDialogState extends State<_DiscountDialog> {
         _ModoDoDesconto.valor => SaleDiscount.amount(_valorDigitado),
       };
 
-  /// Percentual equivalente, só para mostrar ao lado do valor.
-  int get _hundredths => _descontoNegociado.percentOn(widget.subtotal);
+  /// Percentual equivalente, só para mostrar ao lado do valor — da base.
+  int get _hundredths => _descontoNegociado.percentOn(widget.base);
+
+  /// O que fica fora do desconto, pelo preço cheio.
+  Money get _semDesconto => widget.subtotal - widget.base;
+
+  /// Venda só com o que não aceita desconto: nada a negociar.
+  bool get _semBase => !widget.base.isPositive;
 
   /// Acima do limite, medido na unidade negociada — o mesmo centavo que o
   /// backend confere, e não um percentual arredondado no meio do caminho.
@@ -1508,11 +1545,17 @@ class _DiscountDialogState extends State<_DiscountDialog> {
   /// TETO DE DESCONTO DESATIVADO (06/11/2026) — ver maxDiscountPercentHundredths.
   /// Para reativar, troque pela linha comentada:
   // bool get _acimaDoTeto => _descontoNegociado.exceedsCapOn(widget.subtotal);
-  bool get _acimaDoTeto => _descontoNegociado.exceedsSaleOn(widget.subtotal);
+  bool get _acimaDoTeto => _descontoNegociado.exceedsSaleOn(widget.base);
 
   /// O desconto que a venda vai receber, exatamente como vai receber.
   Money get _desconto =>
-      _acimaDoTeto ? const Money.zero() : _descontoNegociado.amountOn(widget.subtotal);
+      _acimaDoTeto ? const Money.zero() : _descontoNegociado.amountOn(widget.base);
+
+  /// Por que o valor não cabe: com óleo na venda, o limite é a base.
+  String get _avisoDoLimite => _semDesconto.isPositive
+      ? 'O desconto não pode passar de ${widget.base.toDisplayString()} '
+          '(itens que aceitam desconto).'
+      : 'O desconto não pode passar do valor da venda.';
 
   void _trocarModo(_ModoDoDesconto modo) {
     if (modo == _modo) return;
@@ -1521,7 +1564,7 @@ class _DiscountDialogState extends State<_DiscountDialog> {
     // ambiguidade que o seletor existe para evitar. A conversão parte do
     // desconto em reais, então ir de % para R$ não move o valor.
     final convertido = switch (modo) {
-      _ModoDoDesconto.valor => _descontoNegociado.amountOn(widget.subtotal).cents,
+      _ModoDoDesconto.valor => _descontoNegociado.amountOn(widget.base).cents,
       _ModoDoDesconto.percentual => _hundredths,
     };
     setState(() {
@@ -1534,7 +1577,7 @@ class _DiscountDialogState extends State<_DiscountDialog> {
   void _aplicarAtalho(int hundredths) {
     final valor = switch (_modo) {
       _ModoDoDesconto.percentual => hundredths,
-      _ModoDoDesconto.valor => widget.subtotal.percent(hundredths).cents,
+      _ModoDoDesconto.valor => widget.base.percent(hundredths).cents,
     };
     setState(() => _digitado = valor == 0 ? '' : valor.toString());
   }
@@ -1648,70 +1691,116 @@ class _DiscountDialogState extends State<_DiscountDialog> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const _RotuloDoDesconto('DESCONTO RÁPIDO'),
-                    const SizedBox(height: 9),
-                    Row(
-                      children: [
-                        for (final (i, atalho) in _atalhos.indexed) ...[
-                          if (i > 0) const SizedBox(width: 10),
-                          Expanded(
-                            child: _AtalhoDeDesconto(
-                              hundredths: atalho,
-                              selecionado: _hundredths == atalho,
-                              onPressed: () => _aplicarAtalho(atalho),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        const Flexible(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: _RotuloDoDesconto('OU DIGITE EM'),
+                    // Com item que não aceita desconto (02/12/2026), a conta
+                    // inteira à vista: de onde sai o desconto e o que fica cheio.
+                    if (_semDesconto.isPositive) ...[
+                      _ResumoDaBase(
+                        subtotal: widget.subtotal,
+                        base: widget.base,
+                        semDesconto: _semDesconto,
+                        nomes: widget.semDesconto,
+                        desconto: _desconto,
+                        hundredths: _hundredths,
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    if (_semBase) ...[
+                      Container(
+                        key: const Key('aviso-sem-desconto'),
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.errorContainer,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          'Itens desta venda não aceitam desconto',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: Theme.of(context).colorScheme.onErrorContainer,
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        _SeletorDeModo(modo: _modo, onTrocar: _trocarModo),
-                      ],
-                    ),
-                    const SizedBox(height: 9),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final teclado = _TecladoDoDesconto(
-                          onDigito: _digitar,
-                          onApagar: _apagar,
-                        );
-                        final mostrador = _MostradorDoDesconto(
-                          modo: _modo,
-                          digitado: _valorDigitado,
-                          hundredths: _hundredths,
-                          desconto: _desconto,
-                          acimaDoTeto: _acimaDoTeto,
-                          onSemDesconto: () => Navigator.of(context).pop(const SaleDiscount.none()),
-                        );
-
-                        if (constraints.maxWidth < 520) {
-                          return Column(
-                            children: [
-                              mostrador,
-                              const SizedBox(height: 12),
-                              teclado,
-                            ],
-                          );
-                        }
-                        return Row(
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    IgnorePointer(
+                      ignoring: _semBase,
+                      child: Opacity(
+                        opacity: _semBase ? .4 : 1,
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Expanded(child: mostrador),
-                            const SizedBox(width: 18),
-                            SizedBox(width: 276, child: teclado),
+                            const _RotuloDoDesconto('DESCONTO RÁPIDO'),
+                            const SizedBox(height: 9),
+                            Row(
+                              children: [
+                                for (final (i, atalho) in _atalhos.indexed) ...[
+                                  if (i > 0) const SizedBox(width: 10),
+                                  Expanded(
+                                    child: _AtalhoDeDesconto(
+                                      hundredths: atalho,
+                                      selecionado: _hundredths == atalho,
+                                      onPressed: () => _aplicarAtalho(atalho),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+                            Row(
+                              children: [
+                                const Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: _RotuloDoDesconto('OU DIGITE EM'),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                _SeletorDeModo(modo: _modo, onTrocar: _trocarModo),
+                              ],
+                            ),
+                            const SizedBox(height: 9),
+                            LayoutBuilder(
+                              builder: (context, constraints) {
+                                final teclado = _TecladoDoDesconto(
+                                  onDigito: _digitar,
+                                  onApagar: _apagar,
+                                );
+                                final mostrador = _MostradorDoDesconto(
+                                  modo: _modo,
+                                  digitado: _valorDigitado,
+                                  hundredths: _hundredths,
+                                  desconto: _desconto,
+                                  acimaDoTeto: _acimaDoTeto,
+                                  avisoDoLimite: _avisoDoLimite,
+                                  onSemDesconto: () => Navigator.of(context).pop(const SaleDiscount.none()),
+                                );
+
+                                if (constraints.maxWidth < 520) {
+                                  return Column(
+                                    children: [
+                                      mostrador,
+                                      const SizedBox(height: 12),
+                                      teclado,
+                                    ],
+                                  );
+                                }
+                                return Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: mostrador),
+                                    const SizedBox(width: 18),
+                                    SizedBox(width: 276, child: teclado),
+                                  ],
+                                );
+                              },
+                            ),
                           ],
-                        );
-                      },
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -1744,7 +1833,7 @@ class _DiscountDialogState extends State<_DiscountDialog> {
                     child: FilledButton(
                       // Acima do teto o botão fica inativo em vez de recusar
                       // depois: o vendedor vê o limite antes de tentar.
-                      onPressed: _acimaDoTeto || _descontoNegociado.isZero
+                      onPressed: _semBase || _acimaDoTeto || _descontoNegociado.isZero
                           ? null
                           : () => Navigator.of(context).pop(_descontoNegociado),
                       style: FilledButton.styleFrom(
@@ -1934,6 +2023,82 @@ class _LeituraDoDesconto extends StatelessWidget {
 /// sai do caixa; quem digita R$ 50,00 precisa do percentual, porque o teto é
 /// percentual. Mostrar só a unidade digitada deixaria a conta para a cabeça do
 /// vendedor justamente na hora de negociar.
+/// A conta do desconto quando a venda tem item que não o aceita (02/12/2026):
+/// subtotal, a base de onde o desconto sai, o que fica cheio, o desconto e o
+/// novo total.
+class _ResumoDaBase extends StatelessWidget {
+  const _ResumoDaBase({
+    required this.subtotal,
+    required this.base,
+    required this.semDesconto,
+    required this.nomes,
+    required this.desconto,
+    required this.hundredths,
+  });
+
+  final Money subtotal;
+  final Money base;
+  final Money semDesconto;
+  final String nomes;
+  final Money desconto;
+  final int hundredths;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget linha(String rotulo, String valor, {bool forte = false}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  rotulo,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: forte ? FontWeight.w800 : FontWeight.w600,
+                    color: _Venda.texto,
+                  ),
+                ),
+              ),
+              Text(
+                valor,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: _Venda.texto,
+                ),
+              ),
+            ],
+          ),
+        );
+
+    return Container(
+      key: const Key('resumo-da-base'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF2F4FA),
+        border: Border.all(color: const Color(0xFFDFE4F1)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: [
+          linha('Subtotal da venda', subtotal.toDisplayString()),
+          linha(
+            'Base do desconto (sem ${nomes.toLowerCase()})',
+            base.toDisplayString(),
+          ),
+          linha('Itens sem desconto: $nomes', semDesconto.toDisplayString()),
+          linha(
+            'Desconto (${formatPercentDisplay(hundredths)} da base)',
+            '-${desconto.toDisplayString()}',
+          ),
+          linha('Novo total', (subtotal - desconto).toDisplayString(), forte: true),
+        ],
+      ),
+    );
+  }
+}
+
 class _MostradorDoDesconto extends StatelessWidget {
   const _MostradorDoDesconto({
     required this.modo,
@@ -1942,6 +2107,7 @@ class _MostradorDoDesconto extends StatelessWidget {
     required this.desconto,
     required this.acimaDoTeto,
     required this.onSemDesconto,
+    this.avisoDoLimite = 'O desconto não pode passar do valor da venda.',
   });
 
   final _ModoDoDesconto modo;
@@ -1950,6 +2116,9 @@ class _MostradorDoDesconto extends StatelessWidget {
   final Money desconto;
   final bool acimaDoTeto;
   final VoidCallback onSemDesconto;
+
+  /// O limite, dito com o número: com óleo na venda, é a base (02/12/2026).
+  final String avisoDoLimite;
 
   @override
   Widget build(BuildContext context) {
@@ -2012,7 +2181,7 @@ class _MostradorDoDesconto extends StatelessWidget {
           Text(
             // TETO DE DESCONTO DESATIVADO (06/11/2026): era 'O desconto
             // máximo é de 7%.' — volte o texto junto com a regra.
-            'O desconto não pode passar do valor da venda.',
+            avisoDoLimite,
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w700,
@@ -3137,6 +3306,7 @@ class _CorpoEstreito extends StatelessWidget {
                   child: _BarraDeDesfazer(
                     linha: controller.ultimaLinha,
                     onDesfazer: controller.desfazerUltimo,
+                    onDescrever: (linha) => descreverLinha(context, controller, linha),
                   ),
                 ),
               ],
@@ -3285,6 +3455,8 @@ class _ListaDeItens extends StatelessWidget {
                       return _LinhaDoItem(
                         line: draft.lines[posicao],
                         total: totais.lineTotals[posicao],
+                        onDescribe: () =>
+                            descreverLinha(context, controller, draft.lines[posicao]),
                         onRemove: () => controller.remove(draft.lines[posicao].id),
                       );
                     },
@@ -3316,79 +3488,97 @@ class _LinhaDoItem extends StatelessWidget {
   const _LinhaDoItem({
     required this.line,
     required this.total,
+    required this.onDescribe,
     required this.onRemove,
   });
 
   final SaleDraftLine line;
   final Money total;
+
+  /// Toque na linha: descreve o que foi levado nela (02/12/2026).
+  final VoidCallback onDescribe;
   final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
     final cor = _Venda.corDaCategoria(line.categoryCode);
 
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF7F9FD),
-        border: Border.all(color: const Color(0xFFE6EAF4), width: 2),
+    return Material(
+      color: const Color(0xFFF7F9FD),
+      shape: RoundedRectangleBorder(
+        side: const BorderSide(color: Color(0xFFE6EAF4), width: 2),
         borderRadius: BorderRadius.circular(12),
       ),
-      child: Row(
-        children: [
-          Container(
-            constraints: const BoxConstraints(minWidth: 84),
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-            decoration: BoxDecoration(
-              color: cor,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              line.label.toUpperCase(),
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1,
-                color: Colors.white,
+      child: InkWell(
+        key: Key('linha-${line.id}'),
+        onTap: onDescribe,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(14, 10, 10, 10),
+          child: Row(
+            children: [
+              Container(
+                constraints: const BoxConstraints(minWidth: 84),
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: cor,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  line.label.toUpperCase(),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1,
+                    color: Colors.white,
+                  ),
+                ),
               ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              line.quantity == const Quantity.units(1)
-                  ? 'quantidade 1'
-                  : '${line.quantity.toDisplayString()} × '
-                      '${line.unitPrice.toDisplayString()}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: _Venda.rotulo,
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _DescricaoDaLinha(line: line, tamanho: 15),
+                    Text(
+                      line.quantity == const Quantity.units(1)
+                          ? 'quantidade 1'
+                          : '${line.quantity.toDisplayString()} × '
+                              '${line.unitPrice.toDisplayString()}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        color: _Venda.rotulo,
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
+              const SizedBox(width: 8),
+              Text(
+                total.toDisplayString(),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                  color: _Venda.painelEscuro,
+                ),
+              ),
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: 'Remover',
+                onPressed: onRemove,
+                icon: const Icon(Icons.close, size: 20),
+                color: const Color(0xFFC0392B),
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          Text(
-            total.toDisplayString(),
-            style: const TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: _Venda.painelEscuro,
-            ),
-          ),
-          const SizedBox(width: 6),
-          IconButton(
-            tooltip: 'Remover',
-            onPressed: onRemove,
-            icon: const Icon(Icons.close, size: 20),
-            color: const Color(0xFFC0392B),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -3400,10 +3590,18 @@ class _LinhaDoItem extends StatelessWidget {
 /// errada. Sem isto, a saída é achar a linha na lista e removê-la — o que dá
 /// certo, mas custa atenção num momento em que o cliente está esperando.
 class _BarraDeDesfazer extends StatelessWidget {
-  const _BarraDeDesfazer({required this.linha, required this.onDesfazer});
+  const _BarraDeDesfazer({
+    required this.linha,
+    required this.onDesfazer,
+    required this.onDescrever,
+  });
 
   final SaleDraftLine? linha;
   final VoidCallback onDesfazer;
+
+  /// Descrever a linha que acabou de entrar (02/12/2026): é o momento em que
+  /// o vendedor sabe qual peça foi, sem precisar achá-la na lista.
+  final ValueChanged<SaleDraftLine> onDescrever;
 
   @override
   Widget build(BuildContext context) {
@@ -3432,7 +3630,18 @@ class _BarraDeDesfazer extends StatelessWidget {
                 ),
               ),
             ),
-            const SizedBox(width: 16),
+            const SizedBox(width: 12),
+            TextButton.icon(
+              key: const Key('descrever-ultima'),
+              onPressed: () => onDescrever(atual),
+              style: TextButton.styleFrom(foregroundColor: Colors.white),
+              icon: const Icon(Icons.edit_outlined, size: 18),
+              label: const Text(
+                'DESCREVER',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800, letterSpacing: 1),
+              ),
+            ),
+            const SizedBox(width: 8),
             Material(
               color: Marca.amarelo,
               borderRadius: BorderRadius.circular(10),
@@ -3721,13 +3930,26 @@ class _LinhaDaConferencia extends StatelessWidget {
         ),
         const SizedBox(width: 14),
         Expanded(
-          child: Text(
-            line.label.toUpperCase(),
-            style: const TextStyle(
-              fontSize: 19,
-              fontWeight: FontWeight.w800,
-              color: _Venda.painelEscuro,
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                line.label.toUpperCase(),
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  color: _Venda.painelEscuro,
+                ),
+              ),
+              if (line.description.isNotEmpty)
+                Text(
+                  line.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 15, color: _Venda.painelEscuro),
+                ),
+            ],
           ),
         ),
         if (line.quantity != const Quantity.units(1))

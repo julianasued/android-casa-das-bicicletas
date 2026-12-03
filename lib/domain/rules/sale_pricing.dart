@@ -118,30 +118,52 @@ class SaleDiscount {
       amount == null ? 'SaleDiscount.percent($hundredths)' : 'SaleDiscount.amount($amount)';
 }
 
+/// A base do desconto (02/12/2026): a soma só das linhas cuja categoria aceita
+/// desconto. É sobre ela que vale o percentual, e é dela que o desconto em
+/// reais não passa — o mesmo `discount_base` do backend.
+Money discountBase(List<Money> lineGrosses, List<bool> eligible) => sumMoney([
+      for (var i = 0; i < lineGrosses.length; i++)
+        if (eligible[i]) lineGrosses[i],
+    ]);
+
 /// Divide o desconto da venda entre as linhas, na proporção de cada uma.
 ///
 /// A sobra de arredondamento vai para a maior linha — mesma regra do
 /// `split_discount` do backend. Sem isso, `soma(line_total)` deixaria de bater
 /// com `total_amount` por um centavo, e o documento impresso não fecharia com
 /// o extrato do caixa.
-List<Money> splitDiscount(List<Money> lineGrosses, Money discountAmount) {
-  final gross = sumMoney(lineGrosses);
-  if (!discountAmount.isPositive || !gross.isPositive) {
+///
+/// `eligible` diz quais linhas aceitam desconto (02/12/2026): só elas dividem
+/// o desconto, e a sobra vai para a maior delas. As outras — o óleo — ficam
+/// sempre com zero.
+List<Money> splitDiscount(
+  List<Money> lineGrosses,
+  Money discountAmount, [
+  List<bool>? eligible,
+]) {
+  final aceita = eligible ?? List<bool>.filled(lineGrosses.length, true);
+  final base = discountBase(lineGrosses, aceita);
+  if (!discountAmount.isPositive || !base.isPositive) {
     return List<Money>.filled(lineGrosses.length, const Money.zero());
   }
 
   final shares = [
-    for (final line in lineGrosses)
-      discountAmount.proportion(part: line, whole: gross),
+    for (var i = 0; i < lineGrosses.length; i++)
+      aceita[i]
+          ? discountAmount.proportion(part: lineGrosses[i], whole: base)
+          : const Money.zero(),
   ];
 
   final residual = discountAmount - sumMoney(shares);
   if (!residual.isZero) {
-    var largest = 0;
-    for (var i = 1; i < lineGrosses.length; i++) {
-      if (lineGrosses[i].cents > lineGrosses[largest].cents) largest = i;
+    int? largest;
+    for (var i = 0; i < lineGrosses.length; i++) {
+      if (!aceita[i]) continue;
+      if (largest == null || lineGrosses[i].cents > lineGrosses[largest].cents) {
+        largest = i;
+      }
     }
-    shares[largest] = shares[largest] + residual;
+    shares[largest!] = shares[largest] + residual;
   }
   return shares;
 }
@@ -153,9 +175,17 @@ class SaleTotals {
     required this.discount,
     required this.total,
     required this.lineTotals,
-  });
+    Money? base,
+  }) : base = base ?? gross;
 
   final Money gross;
+
+  /// A base do desconto: só os itens que aceitam desconto (02/12/2026).
+  final Money base;
+
+  /// O que fica fora do desconto — o óleo, pelo preço cheio.
+  Money get withoutDiscount => gross - base;
+
   final Money discount;
   final Money total;
 
@@ -168,17 +198,24 @@ class SaleTotals {
 /// `discountAmount`, quando informado, é o desconto em reais já negociado e
 /// substitui o percentual — é por ele que passa o desconto digitado em R\$,
 /// que não pode ser reconstituído a partir de um percentual de duas casas.
+///
+/// `eligible` diz quais linhas aceitam desconto (02/12/2026); sem ele, todas.
+/// O percentual vale sobre a base, e o rateio fica só entre essas linhas.
 SaleTotals computeTotals({
   required List<Money> lineGrosses,
+  List<bool>? eligible,
   int discountPercentHundredths = 0,
   Money? discountAmount,
 }) {
+  final aceita = eligible ?? List<bool>.filled(lineGrosses.length, true);
   final gross = sumMoney(lineGrosses);
-  final discount = discountAmount ?? gross.percent(discountPercentHundredths);
-  final shares = splitDiscount(lineGrosses, discount);
+  final base = discountBase(lineGrosses, aceita);
+  final discount = discountAmount ?? base.percent(discountPercentHundredths);
+  final shares = splitDiscount(lineGrosses, discount, aceita);
 
   return SaleTotals(
     gross: gross,
+    base: base,
     discount: discount,
     total: gross - discount,
     lineTotals: [

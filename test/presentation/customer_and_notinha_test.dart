@@ -275,32 +275,37 @@ void main() {
       expect(find.text('Valor'), findsOneWidget);
     });
 
-    testWidgets('o que levou: opcional, com o teclado do sistema', (tester) async {
+    testWidgets('cada linha tem a sua descrição, opcional, no teclado do sistema',
+        (tester) async {
       await montarVenda(tester);
       await tocar(tester, find.text('NOTINHA'));
+      await lancarManual(tester, 'Peças', '12000');
 
-      expect(find.text('Toque para descrever (opcional)'), findsOneWidget);
-
-      await tocar(tester, find.byKey(const Key('o-que-levou')));
-      final campo = find.byKey(const Key('campo-o-que-levou'));
+      // Logo depois de lançar: a barra oferece descrever a linha que entrou.
+      await tocar(tester, find.byKey(const Key('descrever-ultima')));
+      final campo = find.byKey(const Key('campo-descricao'));
       expect(campo, findsOneWidget);
-      expect(
-        tester.widget<TextField>(campo).keyboardType,
-        TextInputType.multiline,
-        reason: 'texto livre, no teclado do sistema',
-      );
-      await tester.enterText(campo, '  Câmara aro 26 — João  ');
-      await tester.tap(find.byKey(const Key('pronto-o-que-levou')));
+      expect(tester.widget<TextField>(campo).maxLength, 200, reason: 'o limite do servidor');
+      await tester.enterText(campo, '  Peça A  ');
+      await tester.tap(find.byKey(const Key('pronto-descricao')));
       await tester.pumpAndSettle();
 
-      expect(find.text('Câmara aro 26 — João'), findsOneWidget);
+      expect(find.text('Peça A'), findsWidgets);
+
+      // A segunda linha começa sem descrição, e o toque nela abre a caixa.
+      await lancarManual(tester, 'Peças', '5000');
+      expect(find.text('Toque para descrever'), findsWidgets);
 
       // Voltar não muda o que estava.
-      await tocar(tester, find.byKey(const Key('o-que-levou')));
-      await tester.enterText(find.byKey(const Key('campo-o-que-levou')), 'outra coisa');
+      await tocar(tester, find.text('Peça A').first);
+      await tester.enterText(find.byKey(const Key('campo-descricao')), 'outra coisa');
       await tester.tap(find.text('Voltar'));
       await tester.pumpAndSettle();
-      expect(find.text('Câmara aro 26 — João'), findsOneWidget);
+      expect(find.text('Peça A'), findsWidgets);
+      expect(find.text('outra coisa'), findsNothing);
+
+      // O campo único "o que levou" saiu dos detalhes da notinha.
+      expect(find.byKey(const Key('o-que-levou')), findsNothing);
     });
   });
 }

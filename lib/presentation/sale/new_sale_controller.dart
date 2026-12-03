@@ -116,6 +116,12 @@ class NewSaleController extends ChangeNotifier {
     final result = await _catalog.listCategories();
     if (result case Ok(:final value)) {
       _categories = value;
+      // O desconto não vale sobre estas (02/12/2026): o rascunho precisa saber
+      // também para a linha de catálogo, que só traz o código da categoria.
+      draft.categoriesWithoutDiscount = {
+        for (final c in value)
+          if (!c.acceptsDiscount) c.code,
+      };
     }
     // Marcado mesmo na falha: sem isto a tela de venda gira para sempre num
     // terminal sem rede, e girar indefinidamente é pior que dizer o que houve.
@@ -296,6 +302,13 @@ class NewSaleController extends ChangeNotifier {
 
   void remove(int lineId) {
     draft.remove(lineId);
+    notifyListeners();
+  }
+
+  /// Descreve a linha — o que foi levado nela (02/12/2026). Vazio apaga.
+  void describe(int lineId, String description) {
+    draft.describe(lineId, description);
+    if (_ultimaLinha?.id == lineId) _ultimaLinha = _lineFor(lineId);
     notifyListeners();
   }
 

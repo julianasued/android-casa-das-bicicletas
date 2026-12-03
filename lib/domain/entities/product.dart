@@ -11,12 +11,17 @@ class ProductCategory {
     required this.code,
     required this.name,
     this.isActive = true,
+    this.acceptsDiscount = true,
   });
 
   final int id;
   final String code;
   final String name;
   final bool isActive;
+
+  /// Se o desconto da venda vale sobre os itens desta categoria (02/12/2026).
+  /// Óleos começa com "não"; quem muda é o Dono, na Administração.
+  final bool acceptsDiscount;
 }
 
 /// Produto do catálogo da loja (RF04). Sem estoque: identificação e preço.

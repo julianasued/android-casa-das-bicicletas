@@ -34,6 +34,7 @@ class SaleDraftLine {
     required ProductCategory this.category,
     required Money price,
     required this.quantity,
+    this.description = '',
   })  : product = null,
         _manualPrice = price;
 
@@ -41,6 +42,7 @@ class SaleDraftLine {
     required this.id,
     required Product this.product,
     required this.quantity,
+    this.description = '',
   })  : category = null,
         _manualPrice = null;
 
@@ -49,6 +51,11 @@ class SaleDraftLine {
   final ProductCategory? category;
   final Money? _manualPrice;
   final Quantity quantity;
+
+  /// O que foi levado nesta linha, em texto livre (02/12/2026): "Câmara aro
+  /// 29". Opcional, digitado com o teclado do sistema depois de lançar a
+  /// linha. Substitui o "o que levou" único da venda.
+  final String description;
 
   bool get isManual => product == null;
 
@@ -64,13 +71,23 @@ class SaleDraftLine {
 
   Money get grossAmount => quantity.multiply(unitPrice);
 
-  SaleDraftLine withQuantity(Quantity value) => product != null
-      ? SaleDraftLine.fromCatalog(id: id, product: product!, quantity: value)
+  SaleDraftLine withQuantity(Quantity value) => _copia(quantity: value);
+
+  SaleDraftLine withDescription(String value) => _copia(description: value.trim());
+
+  SaleDraftLine _copia({Quantity? quantity, String? description}) => product != null
+      ? SaleDraftLine.fromCatalog(
+          id: id,
+          product: product!,
+          quantity: quantity ?? this.quantity,
+          description: description ?? this.description,
+        )
       : SaleDraftLine.manual(
           id: id,
           category: category!,
           price: _manualPrice!,
-          quantity: value,
+          quantity: quantity ?? this.quantity,
+          description: description ?? this.description,
         );
 }
 
@@ -108,6 +125,16 @@ class SaleDraft {
 
   final List<SaleDraftLine> _lines;
 
+  /// Códigos das categorias que não aceitam desconto (02/12/2026) — vêm das
+  /// categorias carregadas (do servidor, ou do cache sem internet). A linha de
+  /// catálogo só conhece o código da categoria; a manual traz a própria.
+  Set<String> categoriesWithoutDiscount = const {};
+
+  /// Se a linha entra na base do desconto.
+  bool acceptsDiscount(SaleDraftLine line) =>
+      (line.category?.acceptsDiscount ?? true) &&
+      !categoriesWithoutDiscount.contains(line.categoryCode);
+
   /// Identidade local das linhas — o servidor não a conhece.
   int _nextLineId = 1;
 
@@ -115,7 +142,9 @@ class SaleDraft {
   Customer? customer;
 
   /// O que o cliente levou, em texto livre (21/11/2026). Opcional, e só vale
-  /// na notinha: quem paga depois quer saber o que foi levado.
+  /// na notinha. Desde 02/12/2026 a tela descreve cada linha
+  /// (`SaleDraftLine.description`) e não preenche mais este campo; ele fica
+  /// para a venda que já estava na fila offline com o texto único.
   String note = '';
 
   /// O texto que segue com a venda: só na notinha, sem espaços nas pontas.
@@ -132,12 +161,16 @@ class SaleDraft {
   /// manda, e o percentual existe para o vendedor e o cliente conferirem.
   /// Atribuir continua registrando uma negociação em percentual, que é o que
   /// os atalhos e o teclado da tela fazem.
-  int get discountPercentHundredths => discount.percentOn(_gross);
+  int get discountPercentHundredths => discount.percentOn(_base);
 
   set discountPercentHundredths(int hundredths) =>
       discount = SaleDiscount.percent(hundredths);
 
-  Money get _gross => sumMoney([for (final line in _lines) line.grossAmount]);
+  /// A base do desconto: só as linhas que o aceitam (02/12/2026).
+  Money get _base => discountBase(
+        [for (final line in _lines) line.grossAmount],
+        [for (final line in _lines) acceptsDiscount(line)],
+      );
 
   List<SaleDraftLine> get lines => List.unmodifiable(_lines);
   bool get isEmpty => _lines.isEmpty;
@@ -198,6 +231,13 @@ class SaleDraft {
     _lines[index] = _lines[index].withQuantity(quantity);
   }
 
+  /// Descreve a linha (02/12/2026); texto vazio apaga a descrição.
+  void describe(int lineId, String description) {
+    final index = _lines.indexWhere((line) => line.id == lineId);
+    if (index < 0) return;
+    _lines[index] = _lines[index].withDescription(description);
+  }
+
   void remove(int lineId) => _lines.removeWhere((line) => line.id == lineId);
 
   void clear() {
@@ -209,11 +249,17 @@ class SaleDraft {
 
   SaleTotals get totals {
     final brutos = [for (final line in _lines) line.grossAmount];
+    final aceitam = [for (final line in _lines) acceptsDiscount(line)];
+    final base = discountBase(brutos, aceitam);
     // O desconto vai resolvido em reais: é o mesmo número que o servidor vai
-    // gravar, tenha sido negociado em percentual ou em valor.
+    // gravar, tenha sido negociado em percentual ou em valor. Em % vale sobre
+    // a base; em R$ fica o combinado, limitado à base (02/12/2026) — tirar da
+    // venda a peça com desconto não passa o desconto para o óleo.
+    final negociado = discount.amountOn(base);
     return computeTotals(
       lineGrosses: brutos,
-      discountAmount: discount.amountOn(sumMoney(brutos)),
+      eligible: aceitam,
+      discountAmount: negociado.cents > base.cents ? base : negociado,
     );
   }
 
@@ -233,7 +279,9 @@ class SaleDraft {
     // if (discount.exceedsCapOn(_gross)) {
     //   found.add(const SaleDraftProblem('O desconto máximo é de 7% (13.3).'));
     // }
-    if (discount.exceedsSaleOn(_gross)) {
+    // Em R$ o desconto se limita sozinho à base (ver `totals`); o que sobra
+    // conferir é o percentual acima de 100%.
+    if (!discount.isAmount && discount.exceedsSaleOn(_base)) {
       found.add(const SaleDraftProblem('O desconto não pode passar do valor da venda.'));
     }
     if (discount.isNegative) {

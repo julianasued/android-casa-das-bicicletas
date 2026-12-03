@@ -161,6 +161,8 @@ ProductCategory categoryFromJson(Map<String, Object?> json) => ProductCategory(
       code: readString(json, 'code'),
       name: readString(json, 'name'),
       isActive: json['is_active'] as bool? ?? true,
+      // Servidor anterior a 02/12/2026 não manda: tudo aceita, como antes.
+      acceptsDiscount: json['accepts_discount'] as bool? ?? true,
     );
 
 Product productFromJson(Map<String, Object?> json) => Product(
@@ -236,6 +238,8 @@ SaleItem saleItemFromJson(Map<String, Object?> json) => SaleItem(
       unitPrice: readMoney(json, 'unit_price'),
       discount: readMoneyOrZero(json, 'discount'),
       lineTotal: readMoney(json, 'line_total'),
+      description: readStringOrNull(json, 'description') ?? '',
+      acceptsDiscount: json['accepts_discount'] as bool? ?? true,
     );
 
 Sale saleFromJson(Map<String, Object?> json) => Sale(

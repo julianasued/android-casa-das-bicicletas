@@ -29,7 +29,7 @@ class LocalDatabase {
   /// Os comandos de cada degrau são escritos de forma idempotente — `IF NOT
   /// EXISTS`, ou recriar o que é descartável: eles podem rodar mais de uma vez
   /// no mesmo banco (ver `onUpgrade`).
-  static const int schemaVersion = 5;
+  static const int schemaVersion = 6;
 
   final DatabaseFactory _factory;
   final String? _path;
@@ -108,19 +108,24 @@ class LocalDatabase {
   static const List<String> _schema = [
     ..._createCachedProduct,
     ..._createCachedCustomer,
-    '''
-    CREATE TABLE IF NOT EXISTS cached_category (
-      id        INTEGER PRIMARY KEY,
-      code      TEXT    NOT NULL UNIQUE,
-      name      TEXT    NOT NULL,
-      is_active INTEGER NOT NULL DEFAULT 1,
-      cached_at TEXT    NOT NULL
-    )
-    ''',
+    _tabelaCachedCategory,
     _createTerminalIdentity,
     _createReferenceSync,
     ..._createQueue,
   ];
+
+  /// Categorias em cache. `accepts_discount` desde a v6 (02/12/2026): sem
+  /// internet o M10 continua tirando o óleo da base do desconto.
+  static const String _tabelaCachedCategory = '''
+    CREATE TABLE IF NOT EXISTS cached_category (
+      id               INTEGER PRIMARY KEY,
+      code             TEXT    NOT NULL UNIQUE,
+      name             TEXT    NOT NULL,
+      is_active        INTEGER NOT NULL DEFAULT 1,
+      accepts_discount INTEGER NOT NULL DEFAULT 1,
+      cached_at        TEXT    NOT NULL
+    )
+    ''';
 
   /// Catálogo em cache, **escopado por loja** (RF34).
   ///
@@ -220,6 +225,18 @@ class LocalDatabase {
       for (final comando in [..._indicesCachedProduct, ..._indicesCachedCustomer]) {
         await db.execute(comando);
       }
+    },
+    // v6 — se a categoria aceita desconto (02/12/2026). As que já estavam no
+    // cache ficam aceitando até a próxima sincronização trazer o valor do
+    // servidor — que é quem decide a venda de qualquer jeito.
+    6: (db) async {
+      await db.execute(_tabelaCachedCategory);
+      await _acrescentarColuna(
+        db,
+        'cached_category',
+        'accepts_discount',
+        'INTEGER NOT NULL DEFAULT 1',
+      );
     },
   };
 

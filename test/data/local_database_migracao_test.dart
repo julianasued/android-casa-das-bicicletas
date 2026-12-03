@@ -18,6 +18,8 @@ import 'dart:io';
 
 import 'package:casa_das_bicicletas/data/local/local_database.dart';
 import 'package:casa_das_bicicletas/data/local/operation_queue.dart';
+import 'package:casa_das_bicicletas/data/local/reference_cache.dart';
+import 'package:casa_das_bicicletas/domain/entities/product.dart';
 import 'package:casa_das_bicicletas/domain/entities/pending_operation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -147,5 +149,51 @@ void main() {
     );
     await db.close();
     expect(await versaoGravada(), LocalDatabase.schemaVersion);
+  });
+
+  test('v6: o cache de categorias passa a guardar se aceita desconto', () async {
+    // Banco de um APK v5: categoria em cache sem a coluna nova.
+    final antigo = await databaseFactoryFfi.openDatabase(
+      caminho,
+      options: OpenDatabaseOptions(
+        version: 5,
+        onCreate: (db, version) async {
+          await db.execute('''
+            CREATE TABLE cached_category (
+              id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE,
+              name TEXT NOT NULL, is_active INTEGER NOT NULL DEFAULT 1,
+              cached_at TEXT NOT NULL
+            )''');
+          await db.insert('cached_category', {
+            'id': 3,
+            'code': 'OLEOS',
+            'name': 'Óleos',
+            'cached_at': '2026-12-01T10:00:00Z',
+          });
+        },
+      ),
+    );
+    await antigo.close();
+
+    final db = LocalDatabase(factory: databaseFactoryFfi, path: caminho);
+    final cache = ReferenceCache(db);
+
+    // A que já estava aceita até a próxima sincronização trazer o valor.
+    expect((await cache.listCategories()).single.acceptsDiscount, isTrue);
+
+    await cache.saveCategories(const [
+      ProductCategory(id: 3, code: 'OLEOS', name: 'Óleos', acceptsDiscount: false),
+    ]);
+    expect((await cache.listCategories()).single.acceptsDiscount, isFalse);
+    await db.close();
+
+    // Voltar uma versão e atualizar de novo não quebra o degrau.
+    await abrirComoOutraVersao(5);
+    final deNovo = LocalDatabase(factory: databaseFactoryFfi, path: caminho);
+    expect(
+      (await ReferenceCache(deNovo).listCategories()).single.acceptsDiscount,
+      isFalse,
+    );
+    await deNovo.close();
   });
 }

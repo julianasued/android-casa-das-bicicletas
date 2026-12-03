@@ -144,6 +144,9 @@ class DocumentLayout {
   List<PrintCommand> _items(PrintedDocument document) => <PrintCommand>[
         for (final item in document.items) ...[
           ..._wrapped(item.productName),
+          // A descrição da linha (02/12/2026), recuada, entre o nome e a
+          // conta: é o que diz qual peça foi aquela.
+          if (item.description.isNotEmpty) ..._wrapped(item.description, indent: '  '),
           PrintText(
             _row(
               '  ${item.quantity.toDisplayString()} x '
@@ -151,6 +154,18 @@ class DocumentLayout {
               item.lineTotal.toDisplayString(symbol: false),
             ),
           ),
+          // Com desconto na venda (02/12/2026): a parte de cada item no rateio,
+          // e "sem desconto" no que não aceita — o óleo sai pelo preço cheio.
+          if (document.discountAmount.isPositive)
+            if (!item.acceptsDiscount)
+              const PrintText('  (sem desconto)')
+            else if (item.discount.isPositive)
+              PrintText(
+                _row(
+                  '  desconto',
+                  '-${item.discount.toDisplayString(symbol: false)}',
+                ),
+              ),
         ],
         PrintText(_divider()),
       ];
@@ -201,6 +216,28 @@ class DocumentLayout {
           ),
         ),
         PrintText(_labeled('Vendedor', document.sellerName)),
+        // A notinha é o papel que volta na hora de pagar (02/12/2026): leva o
+        // cliente e cada item — descrição, quantidade, valor e subtotal —,
+        // num papel só, por mais itens que a notinha tenha.
+        if (document.isNotinha) ...[
+          if (document.customerName != null)
+            PrintText(_labeled('Cliente', document.customerName!)),
+          PrintText(_divider()),
+          PrintText(_row('ITENS', 'TOTAL'), bold: true),
+          PrintText(_divider()),
+          ..._items(document),
+          if (document.hasDiscount) ...[
+            PrintText(
+              _row('Subtotal', document.grossAmount.toDisplayString(symbol: false)),
+            ),
+            PrintText(
+              _row(
+                'Desconto',
+                '-${document.discountAmount.toDisplayString(symbol: false)}',
+              ),
+            ),
+          ],
+        ],
         ..._oQueLevou(document),
         PrintText(
           _row('Total da venda', document.totalAmount.toDisplayString()),
@@ -211,7 +248,11 @@ class DocumentLayout {
 
   /// O que o cliente levou, como o vendedor descreveu (21/11/2026) — inteiro,
   /// quebrado na largura da bobina. Sem descrição, nada sai.
-  List<PrintCommand> _oQueLevou(PrintedDocument document) => document.saleNote.isEmpty
+  ///
+  /// Com as linhas descritas (02/12/2026), não sai: o texto da venda seria a
+  /// mesma lista repetida.
+  List<PrintCommand> _oQueLevou(PrintedDocument document) =>
+      document.saleNote.isEmpty || document.hasItemDescriptions
       ? const <PrintCommand>[]
       : <PrintCommand>[
           const PrintText('O que levou:', bold: true),
@@ -283,9 +324,16 @@ class DocumentLayout {
   }
 
   /// Quebra o texto na largura da bobina, sem partir palavra no meio.
-  List<PrintCommand> _wrapped(String text, {PrintAlign align = PrintAlign.left}) {
+  List<PrintCommand> _wrapped(
+    String text, {
+    PrintAlign align = PrintAlign.left,
+    String indent = '',
+  }) {
     if (text.isEmpty) return const <PrintCommand>[];
 
+    // O recuo entra em toda linha, e a largura que sobra é a da bobina menos
+    // ele — senão a linha recuada passaria das 32 colunas.
+    final largura = columns - indent.length;
     final lines = <String>[];
     var current = StringBuffer();
 
@@ -293,19 +341,19 @@ class DocumentLayout {
       if (word.isEmpty) continue;
 
       if (current.isEmpty) {
-        current.write(word.length <= columns ? word : word.substring(0, columns));
+        current.write(word.length <= largura ? word : word.substring(0, largura));
         continue;
       }
-      if (current.length + 1 + word.length <= columns) {
+      if (current.length + 1 + word.length <= largura) {
         current.write(' $word');
         continue;
       }
       lines.add(current.toString());
-      current = StringBuffer(word.length <= columns ? word : word.substring(0, columns));
+      current = StringBuffer(word.length <= largura ? word : word.substring(0, largura));
     }
     if (current.isNotEmpty) lines.add(current.toString());
 
-    return [for (final line in lines) PrintText(line, align: align)];
+    return [for (final line in lines) PrintText('$indent$line', align: align)];
   }
 }
 
