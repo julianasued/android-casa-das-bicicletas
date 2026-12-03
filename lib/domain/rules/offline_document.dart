@@ -99,6 +99,7 @@ PrintedDocument offlineDocument1({
           discount: line.grossAmount - totals.lineTotals[indice],
           lineTotal: totals.lineTotals[indice],
           description: line.description,
+          acceptsDiscount: draft.acceptsDiscount(line),
         ),
     ],
 

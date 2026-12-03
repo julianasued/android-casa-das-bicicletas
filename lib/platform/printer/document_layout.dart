@@ -154,6 +154,18 @@ class DocumentLayout {
               item.lineTotal.toDisplayString(symbol: false),
             ),
           ),
+          // Com desconto na venda (02/12/2026): a parte de cada item no rateio,
+          // e "sem desconto" no que não aceita — o óleo sai pelo preço cheio.
+          if (document.discountAmount.isPositive)
+            if (!item.acceptsDiscount)
+              const PrintText('  (sem desconto)')
+            else if (item.discount.isPositive)
+              PrintText(
+                _row(
+                  '  desconto',
+                  '-${item.discount.toDisplayString(symbol: false)}',
+                ),
+              ),
         ],
         PrintText(_divider()),
       ];

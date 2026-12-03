@@ -116,6 +116,12 @@ class NewSaleController extends ChangeNotifier {
     final result = await _catalog.listCategories();
     if (result case Ok(:final value)) {
       _categories = value;
+      // O desconto não vale sobre estas (02/12/2026): o rascunho precisa saber
+      // também para a linha de catálogo, que só traz o código da categoria.
+      draft.categoriesWithoutDiscount = {
+        for (final c in value)
+          if (!c.acceptsDiscount) c.code,
+      };
     }
     // Marcado mesmo na falha: sem isto a tela de venda gira para sempre num
     // terminal sem rede, e girar indefinidamente é pior que dizer o que houve.

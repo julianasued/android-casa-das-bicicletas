@@ -124,6 +124,7 @@ class ReferenceCache implements ReferenceStore {
             'code': category.code,
             'name': category.name,
             'is_active': category.isActive ? 1 : 0,
+            'accepts_discount': category.acceptsDiscount ? 1 : 0,
             'cached_at': agora,
           },
           conflictAlgorithm: ConflictAlgorithm.replace,
@@ -219,6 +220,7 @@ class ReferenceCache implements ReferenceStore {
           code: linha['code']! as String,
           name: linha['name']! as String,
           isActive: linha['is_active'] == 1,
+          acceptsDiscount: linha['accepts_discount'] != 0,
         ),
     ];
   }

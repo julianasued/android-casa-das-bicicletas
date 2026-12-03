@@ -439,9 +439,27 @@ class _NewSalePageState extends State<NewSalePage> {
       builder: (_) => _DiscountDialog(
         inicial: _controller.draft.discount,
         subtotal: _controller.totals.gross,
+        base: _controller.totals.base,
+        semDesconto: _categoriasSemDesconto(),
       ),
     );
     if (result != null) _controller.setDiscount(result);
+  }
+
+  /// Nomes das categorias da venda que não aceitam desconto — "Óleos".
+  String _categoriasSemDesconto() {
+    final draft = _controller.draft;
+    final nomes = <String>{
+      for (final line in draft.lines)
+        if (!draft.acceptsDiscount(line))
+          line.category?.name ??
+              _controller.categories
+                  .where((c) => c.code == line.categoryCode)
+                  .map((c) => c.name)
+                  .firstOrNull ??
+              line.categoryCode,
+    };
+    return nomes.join(', ');
   }
 
   Future<void> _finish() async {
@@ -1433,10 +1451,22 @@ enum _ModoDoDesconto { percentual, valor }
 
 /// Desconto negociado, com o teto do §13.3 aplicado na própria tela.
 class _DiscountDialog extends StatefulWidget {
-  const _DiscountDialog({required this.inicial, required this.subtotal});
+  const _DiscountDialog({
+    required this.inicial,
+    required this.subtotal,
+    Money? base,
+    this.semDesconto = '',
+  }) : base = base ?? subtotal;
 
   final SaleDiscount inicial;
   final Money subtotal;
+
+  /// Base do desconto: só os itens que o aceitam (02/12/2026). O percentual
+  /// vale sobre ela, e o desconto em reais não passa dela.
+  final Money base;
+
+  /// Categorias da venda que ficam fora do desconto — "Óleos".
+  final String semDesconto;
 
   @override
   State<_DiscountDialog> createState() => _DiscountDialogState();
@@ -1500,8 +1530,14 @@ class _DiscountDialogState extends State<_DiscountDialog> {
         _ModoDoDesconto.valor => SaleDiscount.amount(_valorDigitado),
       };
 
-  /// Percentual equivalente, só para mostrar ao lado do valor.
-  int get _hundredths => _descontoNegociado.percentOn(widget.subtotal);
+  /// Percentual equivalente, só para mostrar ao lado do valor — da base.
+  int get _hundredths => _descontoNegociado.percentOn(widget.base);
+
+  /// O que fica fora do desconto, pelo preço cheio.
+  Money get _semDesconto => widget.subtotal - widget.base;
+
+  /// Venda só com o que não aceita desconto: nada a negociar.
+  bool get _semBase => !widget.base.isPositive;
 
   /// Acima do limite, medido na unidade negociada — o mesmo centavo que o
   /// backend confere, e não um percentual arredondado no meio do caminho.
@@ -1509,11 +1545,17 @@ class _DiscountDialogState extends State<_DiscountDialog> {
   /// TETO DE DESCONTO DESATIVADO (06/11/2026) — ver maxDiscountPercentHundredths.
   /// Para reativar, troque pela linha comentada:
   // bool get _acimaDoTeto => _descontoNegociado.exceedsCapOn(widget.subtotal);
-  bool get _acimaDoTeto => _descontoNegociado.exceedsSaleOn(widget.subtotal);
+  bool get _acimaDoTeto => _descontoNegociado.exceedsSaleOn(widget.base);
 
   /// O desconto que a venda vai receber, exatamente como vai receber.
   Money get _desconto =>
-      _acimaDoTeto ? const Money.zero() : _descontoNegociado.amountOn(widget.subtotal);
+      _acimaDoTeto ? const Money.zero() : _descontoNegociado.amountOn(widget.base);
+
+  /// Por que o valor não cabe: com óleo na venda, o limite é a base.
+  String get _avisoDoLimite => _semDesconto.isPositive
+      ? 'O desconto não pode passar de ${widget.base.toDisplayString()} '
+          '(itens que aceitam desconto).'
+      : 'O desconto não pode passar do valor da venda.';
 
   void _trocarModo(_ModoDoDesconto modo) {
     if (modo == _modo) return;
@@ -1522,7 +1564,7 @@ class _DiscountDialogState extends State<_DiscountDialog> {
     // ambiguidade que o seletor existe para evitar. A conversão parte do
     // desconto em reais, então ir de % para R$ não move o valor.
     final convertido = switch (modo) {
-      _ModoDoDesconto.valor => _descontoNegociado.amountOn(widget.subtotal).cents,
+      _ModoDoDesconto.valor => _descontoNegociado.amountOn(widget.base).cents,
       _ModoDoDesconto.percentual => _hundredths,
     };
     setState(() {
@@ -1535,7 +1577,7 @@ class _DiscountDialogState extends State<_DiscountDialog> {
   void _aplicarAtalho(int hundredths) {
     final valor = switch (_modo) {
       _ModoDoDesconto.percentual => hundredths,
-      _ModoDoDesconto.valor => widget.subtotal.percent(hundredths).cents,
+      _ModoDoDesconto.valor => widget.base.percent(hundredths).cents,
     };
     setState(() => _digitado = valor == 0 ? '' : valor.toString());
   }
@@ -1649,70 +1691,116 @@ class _DiscountDialogState extends State<_DiscountDialog> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const _RotuloDoDesconto('DESCONTO RÁPIDO'),
-                    const SizedBox(height: 9),
-                    Row(
-                      children: [
-                        for (final (i, atalho) in _atalhos.indexed) ...[
-                          if (i > 0) const SizedBox(width: 10),
-                          Expanded(
-                            child: _AtalhoDeDesconto(
-                              hundredths: atalho,
-                              selecionado: _hundredths == atalho,
-                              onPressed: () => _aplicarAtalho(atalho),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    Row(
-                      children: [
-                        const Flexible(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: _RotuloDoDesconto('OU DIGITE EM'),
+                    // Com item que não aceita desconto (02/12/2026), a conta
+                    // inteira à vista: de onde sai o desconto e o que fica cheio.
+                    if (_semDesconto.isPositive) ...[
+                      _ResumoDaBase(
+                        subtotal: widget.subtotal,
+                        base: widget.base,
+                        semDesconto: _semDesconto,
+                        nomes: widget.semDesconto,
+                        desconto: _desconto,
+                        hundredths: _hundredths,
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    if (_semBase) ...[
+                      Container(
+                        key: const Key('aviso-sem-desconto'),
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: Theme.of(context).colorScheme.errorContainer,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          'Itens desta venda não aceitam desconto',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                            color: Theme.of(context).colorScheme.onErrorContainer,
                           ),
                         ),
-                        const SizedBox(width: 10),
-                        _SeletorDeModo(modo: _modo, onTrocar: _trocarModo),
-                      ],
-                    ),
-                    const SizedBox(height: 9),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final teclado = _TecladoDoDesconto(
-                          onDigito: _digitar,
-                          onApagar: _apagar,
-                        );
-                        final mostrador = _MostradorDoDesconto(
-                          modo: _modo,
-                          digitado: _valorDigitado,
-                          hundredths: _hundredths,
-                          desconto: _desconto,
-                          acimaDoTeto: _acimaDoTeto,
-                          onSemDesconto: () => Navigator.of(context).pop(const SaleDiscount.none()),
-                        );
-
-                        if (constraints.maxWidth < 520) {
-                          return Column(
-                            children: [
-                              mostrador,
-                              const SizedBox(height: 12),
-                              teclado,
-                            ],
-                          );
-                        }
-                        return Row(
+                      ),
+                      const SizedBox(height: 14),
+                    ],
+                    IgnorePointer(
+                      ignoring: _semBase,
+                      child: Opacity(
+                        opacity: _semBase ? .4 : 1,
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
                           children: [
-                            Expanded(child: mostrador),
-                            const SizedBox(width: 18),
-                            SizedBox(width: 276, child: teclado),
+                            const _RotuloDoDesconto('DESCONTO RÁPIDO'),
+                            const SizedBox(height: 9),
+                            Row(
+                              children: [
+                                for (final (i, atalho) in _atalhos.indexed) ...[
+                                  if (i > 0) const SizedBox(width: 10),
+                                  Expanded(
+                                    child: _AtalhoDeDesconto(
+                                      hundredths: atalho,
+                                      selecionado: _hundredths == atalho,
+                                      onPressed: () => _aplicarAtalho(atalho),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                            const SizedBox(height: 16),
+                            Row(
+                              children: [
+                                const Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerLeft,
+                                    child: _RotuloDoDesconto('OU DIGITE EM'),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                _SeletorDeModo(modo: _modo, onTrocar: _trocarModo),
+                              ],
+                            ),
+                            const SizedBox(height: 9),
+                            LayoutBuilder(
+                              builder: (context, constraints) {
+                                final teclado = _TecladoDoDesconto(
+                                  onDigito: _digitar,
+                                  onApagar: _apagar,
+                                );
+                                final mostrador = _MostradorDoDesconto(
+                                  modo: _modo,
+                                  digitado: _valorDigitado,
+                                  hundredths: _hundredths,
+                                  desconto: _desconto,
+                                  acimaDoTeto: _acimaDoTeto,
+                                  avisoDoLimite: _avisoDoLimite,
+                                  onSemDesconto: () => Navigator.of(context).pop(const SaleDiscount.none()),
+                                );
+
+                                if (constraints.maxWidth < 520) {
+                                  return Column(
+                                    children: [
+                                      mostrador,
+                                      const SizedBox(height: 12),
+                                      teclado,
+                                    ],
+                                  );
+                                }
+                                return Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Expanded(child: mostrador),
+                                    const SizedBox(width: 18),
+                                    SizedBox(width: 276, child: teclado),
+                                  ],
+                                );
+                              },
+                            ),
                           ],
-                        );
-                      },
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -1745,7 +1833,7 @@ class _DiscountDialogState extends State<_DiscountDialog> {
                     child: FilledButton(
                       // Acima do teto o botão fica inativo em vez de recusar
                       // depois: o vendedor vê o limite antes de tentar.
-                      onPressed: _acimaDoTeto || _descontoNegociado.isZero
+                      onPressed: _semBase || _acimaDoTeto || _descontoNegociado.isZero
                           ? null
                           : () => Navigator.of(context).pop(_descontoNegociado),
                       style: FilledButton.styleFrom(
@@ -1935,6 +2023,82 @@ class _LeituraDoDesconto extends StatelessWidget {
 /// sai do caixa; quem digita R$ 50,00 precisa do percentual, porque o teto é
 /// percentual. Mostrar só a unidade digitada deixaria a conta para a cabeça do
 /// vendedor justamente na hora de negociar.
+/// A conta do desconto quando a venda tem item que não o aceita (02/12/2026):
+/// subtotal, a base de onde o desconto sai, o que fica cheio, o desconto e o
+/// novo total.
+class _ResumoDaBase extends StatelessWidget {
+  const _ResumoDaBase({
+    required this.subtotal,
+    required this.base,
+    required this.semDesconto,
+    required this.nomes,
+    required this.desconto,
+    required this.hundredths,
+  });
+
+  final Money subtotal;
+  final Money base;
+  final Money semDesconto;
+  final String nomes;
+  final Money desconto;
+  final int hundredths;
+
+  @override
+  Widget build(BuildContext context) {
+    Widget linha(String rotulo, String valor, {bool forte = false}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  rotulo,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: forte ? FontWeight.w800 : FontWeight.w600,
+                    color: _Venda.texto,
+                  ),
+                ),
+              ),
+              Text(
+                valor,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                  color: _Venda.texto,
+                ),
+              ),
+            ],
+          ),
+        );
+
+    return Container(
+      key: const Key('resumo-da-base'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF2F4FA),
+        border: Border.all(color: const Color(0xFFDFE4F1)),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        children: [
+          linha('Subtotal da venda', subtotal.toDisplayString()),
+          linha(
+            'Base do desconto (sem ${nomes.toLowerCase()})',
+            base.toDisplayString(),
+          ),
+          linha('Itens sem desconto: $nomes', semDesconto.toDisplayString()),
+          linha(
+            'Desconto (${formatPercentDisplay(hundredths)} da base)',
+            '-${desconto.toDisplayString()}',
+          ),
+          linha('Novo total', (subtotal - desconto).toDisplayString(), forte: true),
+        ],
+      ),
+    );
+  }
+}
+
 class _MostradorDoDesconto extends StatelessWidget {
   const _MostradorDoDesconto({
     required this.modo,
@@ -1943,6 +2107,7 @@ class _MostradorDoDesconto extends StatelessWidget {
     required this.desconto,
     required this.acimaDoTeto,
     required this.onSemDesconto,
+    this.avisoDoLimite = 'O desconto não pode passar do valor da venda.',
   });
 
   final _ModoDoDesconto modo;
@@ -1951,6 +2116,9 @@ class _MostradorDoDesconto extends StatelessWidget {
   final Money desconto;
   final bool acimaDoTeto;
   final VoidCallback onSemDesconto;
+
+  /// O limite, dito com o número: com óleo na venda, é a base (02/12/2026).
+  final String avisoDoLimite;
 
   @override
   Widget build(BuildContext context) {
@@ -2013,7 +2181,7 @@ class _MostradorDoDesconto extends StatelessWidget {
           Text(
             // TETO DE DESCONTO DESATIVADO (06/11/2026): era 'O desconto
             // máximo é de 7%.' — volte o texto junto com a regra.
-            'O desconto não pode passar do valor da venda.',
+            avisoDoLimite,
             style: TextStyle(
               fontSize: 14,
               fontWeight: FontWeight.w700,

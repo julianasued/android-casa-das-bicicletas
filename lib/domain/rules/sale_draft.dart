@@ -125,6 +125,16 @@ class SaleDraft {
 
   final List<SaleDraftLine> _lines;
 
+  /// Códigos das categorias que não aceitam desconto (02/12/2026) — vêm das
+  /// categorias carregadas (do servidor, ou do cache sem internet). A linha de
+  /// catálogo só conhece o código da categoria; a manual traz a própria.
+  Set<String> categoriesWithoutDiscount = const {};
+
+  /// Se a linha entra na base do desconto.
+  bool acceptsDiscount(SaleDraftLine line) =>
+      (line.category?.acceptsDiscount ?? true) &&
+      !categoriesWithoutDiscount.contains(line.categoryCode);
+
   /// Identidade local das linhas — o servidor não a conhece.
   int _nextLineId = 1;
 
@@ -151,12 +161,16 @@ class SaleDraft {
   /// manda, e o percentual existe para o vendedor e o cliente conferirem.
   /// Atribuir continua registrando uma negociação em percentual, que é o que
   /// os atalhos e o teclado da tela fazem.
-  int get discountPercentHundredths => discount.percentOn(_gross);
+  int get discountPercentHundredths => discount.percentOn(_base);
 
   set discountPercentHundredths(int hundredths) =>
       discount = SaleDiscount.percent(hundredths);
 
-  Money get _gross => sumMoney([for (final line in _lines) line.grossAmount]);
+  /// A base do desconto: só as linhas que o aceitam (02/12/2026).
+  Money get _base => discountBase(
+        [for (final line in _lines) line.grossAmount],
+        [for (final line in _lines) acceptsDiscount(line)],
+      );
 
   List<SaleDraftLine> get lines => List.unmodifiable(_lines);
   bool get isEmpty => _lines.isEmpty;
@@ -235,11 +249,17 @@ class SaleDraft {
 
   SaleTotals get totals {
     final brutos = [for (final line in _lines) line.grossAmount];
+    final aceitam = [for (final line in _lines) acceptsDiscount(line)];
+    final base = discountBase(brutos, aceitam);
     // O desconto vai resolvido em reais: é o mesmo número que o servidor vai
-    // gravar, tenha sido negociado em percentual ou em valor.
+    // gravar, tenha sido negociado em percentual ou em valor. Em % vale sobre
+    // a base; em R$ fica o combinado, limitado à base (02/12/2026) — tirar da
+    // venda a peça com desconto não passa o desconto para o óleo.
+    final negociado = discount.amountOn(base);
     return computeTotals(
       lineGrosses: brutos,
-      discountAmount: discount.amountOn(sumMoney(brutos)),
+      eligible: aceitam,
+      discountAmount: negociado.cents > base.cents ? base : negociado,
     );
   }
 
@@ -259,7 +279,9 @@ class SaleDraft {
     // if (discount.exceedsCapOn(_gross)) {
     //   found.add(const SaleDraftProblem('O desconto máximo é de 7% (13.3).'));
     // }
-    if (discount.exceedsSaleOn(_gross)) {
+    // Em R$ o desconto se limita sozinho à base (ver `totals`); o que sobra
+    // conferir é o percentual acima de 100%.
+    if (!discount.isAmount && discount.exceedsSaleOn(_base)) {
       found.add(const SaleDraftProblem('O desconto não pode passar do valor da venda.'));
     }
     if (discount.isNegative) {

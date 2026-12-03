@@ -69,8 +69,9 @@ class SaleRepositoryImpl implements SaleRepository {
         // desconto a partir dele. O percentual continua indo junto — é o que
         // um servidor que ainda não conhece este campo vai usar, caindo no
         // comportamento antigo em vez de recusar a venda.
-        if (draft.discount.amount case final negociado?)
-          'discount_amount': negociado.toApiString(),
+        // O valor limitado à base (02/12/2026): é o que a venda recebe.
+        if (draft.discount.isAmount)
+          'discount_amount': draft.totals.discount.toApiString(),
         // `created_offline` não vai aqui. Era `false` fixo, e este mesmo
         // payload é o que a fila reusa (`offline_sale_context.operationFor`):
         // a venda feita sem rede subia afirmando que tinha sido feita com rede,
